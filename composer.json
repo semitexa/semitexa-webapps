@@ -36,7 +36,9 @@
         },
         "semitexa": {
             "floors": {
-                "semitexa/os": "2026.10.29.1052"
+                "semitexa/os": "2026.10.29.1052",
+                "semitexa/core": "next",
+                "semitexa/llm": "next"
             }
         }
     },

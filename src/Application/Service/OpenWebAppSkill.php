@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace Semitexa\WebApps\Application\Service;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Contract\InvocableSkillInterface;
-use Semitexa\Llm\Domain\Enum\AiArgumentPolicy;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
 use Semitexa\Os\Application\Service\OpenDialogStore;
 use Semitexa\Os\Application\Service\OsConsoleAccess;
 use Semitexa\WebApps\Application\Payload\Request\WebAppLaunchPayload;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
+use Semitexa\Core\Tool\ToolInterface;
+use Semitexa\Core\Tool\ToolCall;
+use Semitexa\Core\Tool\ToolResult;
 
 /**
  * Open (and remember) any external website as an OS app. The model resolves the
@@ -25,22 +25,21 @@ use Semitexa\WebApps\Application\Payload\Request\WebAppLaunchPayload;
  * This is the generic replacement for bespoke per-service dialogs (YouTube,
  * music, …): the model finds the site, we wrap it, the OS remembers it.
  */
-#[AsAiSkill(
+#[AsTool(
     name: 'open-web-app',
     summary: 'Open (and remember) an external website or service as an OS app.',
     useWhen: 'The user wants to open, add, or use any external website / online service — YouTube, Netflix, Gmail, Google Docs, Spotify, Twitch, a bank, any site ("open YouTube", "add Netflix", "put on some music", "відкрий гугл документи"). Put a short display name in `name` and the service\'s canonical https URL in `url` (e.g. "https://www.youtube.com", "https://docs.google.com").',
     avoidWhen: 'The user wants a built-in OS tool (calendar, tic-tac-toe) or a plain answer — not an external website.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
-    argumentPolicy: AiArgumentPolicy::Allowlisted,
+    destructive: false,
+    confirmation: ToolConfirmation::Never,
     exposeArguments: ['name', 'url'],
     argumentHints: [
         'name' => 'Short display name (e.g. "YouTube").',
         'url' => 'Canonical https URL (e.g. "https://www.youtube.com").',
     ],
-    channels: ['web'],
+    surfaces: ['web'],
 )]
-final class OpenWebAppSkill implements InvocableSkillInterface
+final class OpenWebAppSkill implements ToolInterface
 {
     /**
      * The container's, which reads the site the request is for: built here
@@ -58,6 +57,12 @@ final class OpenWebAppSkill implements InvocableSkillInterface
     #[InjectAsReadonly]
     protected OsConsoleAccess $access;
 
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text($this->invoke($arguments));
+    }
+
+    /** @param array<string, mixed> $arguments */
     public function invoke(array $arguments): string
     {
         if (isset($this->access) && !$this->access->opens(WebAppLaunchPayload::class)) {
