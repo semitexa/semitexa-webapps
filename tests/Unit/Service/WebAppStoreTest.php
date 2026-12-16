@@ -41,24 +41,24 @@ final class WebAppStoreTest extends TestCase
     {
         // The window it opens is a console surface an editor is refused: the
         // site was added to the site's list and its window answered 403.
-        $reply = $this->invokeAs(UserRole::Editor, $dialogs);
+        $reply = $this->invokeAs(UserRole::Editor, $opened);
 
         self::assertSame('Web apps are added by the site\'s admins: ask one to add it.', $reply);
         self::assertSame([], $this->store->all());
-        self::assertSame([], $dialogs->list());
+        self::assertSame([], $opened);
     }
 
     /** The other side of the gate: one that refused everybody would pass the editor's case alone. */
     #[Test]
     public function an_admin_asking_for_a_site_has_it_added_and_its_window_opened(): void
     {
-        $reply = $this->invokeAs(UserRole::Admin, $dialogs);
+        $reply = $this->invokeAs(UserRole::Admin, $opened);
 
         self::assertSame('Opened YouTube — log in and use it right here. I\'ll keep it in your apps.', $reply);
         $apps = $this->store->all();
         self::assertCount(1, $apps);
         self::assertSame(['YouTube', 'www.youtube.com'], [$apps[0]['name'], $apps[0]['host']]);
-        self::assertSame(['/os/webapp/' . rawurlencode($apps[0]['id'])], array_column($dialogs->list(), 'entry'));
+        self::assertSame(['/os/webapp/' . rawurlencode($apps[0]['id'])], array_column($opened, 'entry'));
     }
 
     #[Test]
@@ -265,9 +265,18 @@ final class WebAppStoreTest extends TestCase
         self::assertSame('https://пошта.укр', $this->store->add('Пошта', 'https://пошта.укр')['url']);
     }
 
-    /** "Open YouTube" from a signed-in user of $role, with the OS sign-in gate on. */
-    private function invokeAs(UserRole $role, ?OpenDialogStore &$dialogs): string
+    /**
+     * "Open YouTube" from a signed-in user of $role, with the OS sign-in gate
+     * on. $opened gets the windows that
+     * account has open, read while it is still signed in: open windows are
+     * each person's own, so a read after sign-out sees the site's, not theirs.
+     *
+     * @param list<array<string, mixed>>|null $opened
+     * @param-out list<array<string, mixed>> $opened
+     */
+    private function invokeAs(UserRole $role, ?array &$opened): string
     {
+        $opened = [];
         $policy = new OsAuthPolicy();
         (new \ReflectionProperty($policy, 'authFlag'))->setValue($policy, '1');
         $access = new OsConsoleAccess();
@@ -285,7 +294,10 @@ final class WebAppStoreTest extends TestCase
         $previousResult = AuthContextStore::getResult();
         AuthContextStore::setUser(new UserPrincipal(new PlatformUser(id: 'u1', email: 'u@example.test', passwordHash: 'x', tenantId: 'museum', role: $role)));
         try {
-            return $skill->invoke(['name' => 'YouTube', 'url' => 'https://www.youtube.com']);
+            $reply = $skill->invoke(['name' => 'YouTube', 'url' => 'https://www.youtube.com']);
+            $opened = $dialogs->list();
+
+            return $reply;
         } finally {
             AuthContextStore::clear();
             if ($previousUser !== null) {
@@ -310,7 +322,7 @@ final class WebAppStoreTest extends TestCase
 
             public function getForUser(string $moduleKey, string $key, string $userId): mixed
             {
-                return null;
+                return $this->data[$userId . '@' . $moduleKey . '/' . $key] ?? null;
             }
 
             public function set(string $moduleKey, string $key, mixed $value): void
@@ -320,6 +332,7 @@ final class WebAppStoreTest extends TestCase
 
             public function setForUser(string $moduleKey, string $key, mixed $value, string $userId): void
             {
+                $this->data[$userId . '@' . $moduleKey . '/' . $key] = $value;
             }
 
             public function claim(string $moduleKey, string $key, mixed $expected, mixed $next): bool
@@ -338,6 +351,7 @@ final class WebAppStoreTest extends TestCase
                 return [];
             }
 
+            /** @return array<string, mixed> */
             public function getAllForUser(string $moduleKey, string $userId): array
             {
                 return [];
@@ -350,6 +364,7 @@ final class WebAppStoreTest extends TestCase
 
             public function removeForUser(string $moduleKey, string $key, string $userId): void
             {
+                unset($this->data[$userId . '@' . $moduleKey . '/' . $key]);
             }
 
             public function has(string $moduleKey, string $key): bool
@@ -359,7 +374,7 @@ final class WebAppStoreTest extends TestCase
 
             public function hasForUser(string $moduleKey, string $key, string $userId): bool
             {
-                return false;
+                return \array_key_exists($userId . '@' . $moduleKey . '/' . $key, $this->data);
             }
         };
     }
